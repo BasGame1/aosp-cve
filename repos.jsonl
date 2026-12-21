@@ -1,0 +1,4 @@
+{"name": "mainline", "repo": "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git", "branch": "stable"}
+{"name": "stable", "repo": "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git", "branches": ["linux-6.12.y", "linux-6.6.y", "linux-6.12.y"]}
+{"name": "net", "repo": "https://git.kernel.org/pub/scm/linux/kernel/git/netdev/net.git", "branch": "main"}
+{"name": "bpf", "repo": "https://git.kernel.org/pub/scm/linux/kernel/git/bpf/bpf.git", "branch": "master"}
