@@ -1,0 +1,3 @@
+# Non important dirs to ignore
+vulns/
+test/
