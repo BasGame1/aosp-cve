@@ -12,6 +12,9 @@
 #include <thread>
 #include <cstring>
 #include <unordered_set>
+#include <boost/json/src.hpp>
+#include <boost/json.hpp>
+#include <filesystem>
 
 #if _WIN32
    #define WINDOWS
@@ -48,4 +51,13 @@ namespace clone {
    }
    #endif
 } // clone
+
+namespace vuln {
+#define VULN_REPO "https://git.kernel.org/pub/scm/linux/security/vulns.git/"
+#define VULN_PATH vuln
+
+void clone_repo();
+void list_files(string path);
+
+} // vuln
 #endif
