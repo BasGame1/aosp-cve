@@ -2,6 +2,9 @@ package main
 
 // Modified JSONL parser by https://jsonltools.com/jsonl-parser to work with C
 
+/*
+#include <stdlib.h>
+*/
 import "C"
 
 import (
@@ -29,7 +32,7 @@ func parseJSONL(filename string) ([]Record, error) {
 
 	for scanner.Scan() {
 		lineNumber++
-		line := scanner.Text()
+		line := strings.TrimSpace(scanner.Text())
 
 		if line == "" {
 			continue
@@ -54,17 +57,17 @@ func parseJSONL(filename string) ([]Record, error) {
 //export parser
 func parser(text *C.char) *C.char {
 	if text == nil {
-		return C.CString("Error: null filename\n")
+		return nil
 	}
 
 	records, err := parseJSONL(C.GoString(text))
 	if err != nil {
-		return C.CString(fmt.Sprintf("Error: %v\n", err))
+		return nil
 	}
 
 	var b strings.Builder
-	for _, record := range records {
-		fmt.Fprintf(&b, "%+v\n", record)
+	for i, record := range records {
+		fmt.Fprintf(&b, "line %d [ok] %+v\n", i+1, record)
 	}
 	return C.CString(b.String())
 }
