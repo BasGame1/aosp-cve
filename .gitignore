@@ -1,3 +1,13 @@
 # Non important dirs to ignore
 vulns/
 test/
+# Output files
+*.a
+*.o
+aospcve
+cvechecker
+# Repos
+vuln/
+repo/
+# Ignore generated headers
+libparser.h
