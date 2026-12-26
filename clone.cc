@@ -29,7 +29,7 @@ int fetch_progress_cb(const git_indexer_progress* stats, void* payload) {
    if (!ctx->started_receiving && stats->total_objects > 0) {
       ctx->started_receiving = true;
       ctx->last_print = now;
-      message::info(("[" + ctx->remote_name + "] Receiving " + std::to_string(stats->total_objects) + " git objects...").c_str());
+      message::info((ctx->remote_name + " objects " + std::to_string(stats->total_objects)).c_str());
       return 0;
    }
 
@@ -40,21 +40,21 @@ int fetch_progress_cb(const git_indexer_progress* stats, void* payload) {
                             : 0;
       double mb = static_cast<double>(stats->received_bytes) / (1024.0 * 1024.0);
       char buf[256];
-      std::snprintf(buf, sizeof(buf), "[%s] Downloading objects: %u/%u (%u%%, %.1f MiB)",
+      std::snprintf(buf, sizeof(buf), "%s %u/%u %u%% %.1fMiB",
                     ctx->remote_name.c_str(), stats->received_objects, stats->total_objects, pct, mb);
       message::info(buf);
    } else if (stats->received_objects == stats->total_objects && stats->total_objects > 0) {
       if (!ctx->started_indexing) {
          ctx->started_indexing = true;
          ctx->last_print = now;
-         message::info(("[" + ctx->remote_name + "] Download complete; indexing pack deltas...").c_str());
+         message::info((ctx->remote_name + " deltas").c_str());
       } else if (stats->indexed_deltas < stats->total_deltas && elapsed_ms >= 2500) {
          ctx->last_print = now;
          unsigned int pct = (stats->total_deltas > 0)
                                ? static_cast<unsigned int>((100ULL * stats->indexed_deltas) / stats->total_deltas)
                                : 0;
          char buf[256];
-         std::snprintf(buf, sizeof(buf), "[%s] Indexing deltas: %u/%u (%u%%)",
+         std::snprintf(buf, sizeof(buf), "%s deltas %u/%u %u%%",
                        ctx->remote_name.c_str(), stats->indexed_deltas, stats->total_deltas, pct);
          message::info(buf);
       }
@@ -87,19 +87,17 @@ void configure_remote(git_repository* repo,
    int err = git_remote_lookup(&remote, repo, name.c_str());
 
    if (err == GIT_ENOTFOUND) {
-      message::info(("Adding remote '" + name + "' -> " + url + " (" + refspec + ")").c_str());
+      message::info(("add remote " + name).c_str());
       git_remote_create_with_fetchspec(&remote, repo, name.c_str(), url.c_str(), refspec.c_str());
    } else if (err == 0) {
       const char* existing_url = git_remote_url(remote);
       if (existing_url != nullptr && url != existing_url) {
-         message::info(("Updating URL for remote '" + name + "' -> " + url).c_str());
+         message::info(("update url " + name).c_str());
          git_remote_set_url(repo, name.c_str(), url.c_str());
       }
       if (!remote_has_fetchspec(remote, refspec)) {
-         message::info(("Adding fetchspec to '" + name + "' -> " + refspec).c_str());
+         message::info(("add refspec " + name).c_str());
          git_remote_add_fetch(repo, name.c_str(), refspec.c_str());
-      } else {
-         message::info(("Remote '" + name + "' already tracks " + refspec).c_str());
       }
    }
 
@@ -109,17 +107,17 @@ void configure_remote(git_repository* repo,
 }
 
 void fetch_remote_worker(std::string repo_path, std::string remote_name) {
-   message::info(("[" + remote_name + "] Connecting to upstream server...").c_str());
+   message::info((remote_name + " fetch").c_str());
 
    git_repository* thread_repo = nullptr;
    if (git_repository_open_bare(&thread_repo, repo_path.c_str()) != 0) {
-      message::error(("[" + remote_name + "] Failed to open bare repo handle").c_str());
+      message::error((remote_name + " repo open failed").c_str());
       return;
    }
 
    git_remote* remote = nullptr;
    if (git_remote_lookup(&remote, thread_repo, remote_name.c_str()) != 0) {
-      message::error(("[" + remote_name + "] Remote not found in config").c_str());
+      message::error((remote_name + " remote missing").c_str());
       git_repository_free(thread_repo);
       return;
    }
@@ -137,14 +135,13 @@ void fetch_remote_worker(std::string repo_path, std::string remote_name) {
    opts.callbacks.payload = &progress_ctx;
 
    if (git_remote_fetch(remote, nullptr, &opts, nullptr) != 0) {
-      const git_error* e = git_error_last();
-      message::error(("[" + remote_name + "] Fetch failed: " + (e ? e->message : "unknown")).c_str());
+      message::error((remote_name + " fetch failed").c_str());
    } else {
       const git_indexer_progress* stats = git_remote_stats(remote);
       if (stats && stats->received_objects > 0) {
-         message::success(("[" + remote_name + "] Synced (" + std::to_string(stats->received_objects) + " new objects)").c_str());
+         message::success((remote_name + " synced " + std::to_string(stats->received_objects)).c_str());
       } else {
-         message::success(("[" + remote_name + "] Up to date (0 new objects)").c_str());
+         message::success((remote_name + " current").c_str());
       }
    }
 
