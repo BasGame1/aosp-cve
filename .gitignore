@@ -6,8 +6,18 @@ test/
 *.o
 aospcve
 cvechecker
-# Repos
+# Repos and workspaces
 vuln/
 repo/
+gki-workspace/
+.bin/
 # Ignore generated headers
 libparser.h
+# Secrets and local credentials
+bot.json
+bot_credentials.json
+maintainer.json
+*.key
+*.pem
+id_ed25519*
+.gitcookies*
