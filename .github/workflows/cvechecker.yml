@@ -99,18 +99,35 @@ jobs:
           fi
 
       - name: Run triage
+        env:
+          INPUT_TARGET_BRANCH: ${{ inputs.target_branch || 'android16-6.12' }}
+          INPUT_PUSH_MODE: ${{ inputs.push_mode || '--auto-push-critical' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run || 'true' }}
+          INPUT_RUN_KLEAF_ABI: ${{ inputs.run_kleaf_abi || 'false' }}
         run: |
-          BRANCH="${{ inputs.target_branch || 'android16-6.12' }}"
-          MODE="${{ inputs.push_mode || '--auto-push-critical' }}"
-          EXTRA=""
-          if [ "${{ inputs.dry_run || 'true' }}" = "true" ]; then
-            EXTRA="$EXTRA --dry-run"
+          BRANCH="$INPUT_TARGET_BRANCH"
+          if ! [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$BRANCH" == -* ]]; then
+            echo "Invalid target_branch: $BRANCH" >&2
+            exit 1
           fi
-          if [ "${{ inputs.run_kleaf_abi || 'false' }}" = "true" ]; then
+          case "$INPUT_PUSH_MODE" in
+            --no-auto-push|--auto-push-critical|--auto-push-all)
+              MODE="$INPUT_PUSH_MODE"
+              ;;
+            *)
+              echo "Invalid push_mode: $INPUT_PUSH_MODE" >&2
+              exit 1
+              ;;
+          esac
+          EXTRA=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            EXTRA+=(--dry-run)
+          fi
+          if [ "$INPUT_RUN_KLEAF_ABI" = "true" ]; then
             ./cvechecker --init-gki "common-${BRANCH}" --branch cvechecker-auto \
               --bot-config "${RUNNER_TEMP}/bot.json" \
               --maintainer-config "${RUNNER_TEMP}/maintainer.json" \
-              --non-interactive "$MODE" $EXTRA
+              --non-interactive "$MODE" "${EXTRA[@]}"
           else
             mkdir -p gki-workspace
             if [ ! -d gki-workspace/common/.git ]; then
@@ -123,7 +140,7 @@ jobs:
             ./cvechecker -k gki-workspace --branch cvechecker-auto \
               --bot-config "${RUNNER_TEMP}/bot.json" \
               --maintainer-config "${RUNNER_TEMP}/maintainer.json" \
-              --non-interactive --skip-verify "$MODE" $EXTRA
+              --non-interactive --skip-verify "$MODE" "${EXTRA[@]}"
           fi
 
       - name: Shred secrets
