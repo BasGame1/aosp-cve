@@ -33,7 +33,7 @@ bool prompt_accept(const PatchCandidate& c) {
   return !ans.empty() && (ans[0] == 'y' || ans[0] == 'Y');
 }
 
-}  // namespace
+}
 
 int main(int argc, char* argv[]) {
   std::string remotes_file = "remotes.jsonl";

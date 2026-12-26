@@ -36,12 +36,12 @@ namespace message {
    void success(const char* message);
    void info(const char* message);
    void fatal(const char* message);
-} // namespace message
+}
 
 namespace utils {
    void mkdir(const std::string& path);
    void help();
-} // namespace utils
+}
 
 namespace mirror {
    int sync(std::string file);
@@ -56,15 +56,15 @@ namespace mirror {
    #ifdef __cplusplus
    }
    #endif
-} // namespace mirror
+}
 
 namespace vuln {
    constexpr const char* VULN_REPO = "https://git.kernel.org/pub/scm/linux/security/vulns.git";
    constexpr const char* VULN_PATH = "vuln";
 
    struct GitFixRange {
-      std::string introducing_sha; // "0" if unknown / pre-git
-      std::string fixing_sha;      // Commit SHA that resolves the vulnerability
+      std::string introducing_sha;
+      std::string fixing_sha;
    };
 
    struct CveRecord {
@@ -111,6 +111,6 @@ namespace vuln {
                                       const std::string& preferred_branch_ref = "",
                                       git_repository* ack_repo = nullptr,
                                       const std::unordered_set<std::string>* ack_picked_shas = nullptr);
-} // namespace vuln
+}
 
-#endif // __MAIN_H
+#endif
