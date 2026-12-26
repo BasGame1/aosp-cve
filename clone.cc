@@ -258,11 +258,14 @@ int sync(std::string file) {
 
    git_repository* repo = nullptr;
    std::string repo_path = "repo/kernel.git";
-   if (git_repository_open_bare(&repo, repo_path.c_str()) == GIT_ENOTFOUND) {
+   int open_err = git_repository_open_bare(&repo, repo_path.c_str());
+   if (open_err == GIT_ENOTFOUND) {
       message::info("Initializing new bare Git repository at repo/kernel.git...");
       if (git_repository_init(&repo, repo_path.c_str(), 1) != 0) {
          message::fatal("Failed to initialize bare repository at repo/kernel.git");
       }
+   } else if (open_err != 0) {
+      message::fatal("Failed to open bare repository at repo/kernel.git");
    } else {
       message::info("Opened existing bare repository at repo/kernel.git");
    }
@@ -322,4 +325,4 @@ int sync(std::string file) {
    return 0;
 }
 
-} // namespace mirror
+}
