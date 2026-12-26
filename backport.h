@@ -59,6 +59,6 @@ bool push_branch(const std::string& ack_repo_path,
                  const std::string& refspec,
                  const std::string& maintainer_email = "");
 
-}  // namespace patcher
+}
 
-#endif  // BACKPORT_H_
+#endif
