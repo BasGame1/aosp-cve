@@ -27,4 +27,4 @@ void error(const char* message) {
    std::cerr << "\033[0;31m[ERROR]\033[0;0m " << message << std::endl;
 }
 
-} // namespace message
+}

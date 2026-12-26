@@ -74,7 +74,7 @@ bool line_contains_object_token(const std::string& rhs, const std::string& obj_n
    return false;
 }
 
-} // namespace
+}
 
 namespace gkifilter {
 
@@ -275,4 +275,4 @@ bool GkiSurfaceFilter::is_cve_reachable(const vuln::CveRecord& cve) const {
    return false;
 }
 
-} // namespace gkifilter
+}
