@@ -169,7 +169,7 @@ bool resolve_rev_to_commit_oid(git_repository* repo, const std::string& rev, git
    return true;
 }
 
-} // namespace
+}
 
 namespace vuln {
 
@@ -492,4 +492,4 @@ SeverityTier classify_cve_importance(const CveRecord& cve) {
    return SeverityTier::LOW;
 }
 
-} // namespace vuln
+}
