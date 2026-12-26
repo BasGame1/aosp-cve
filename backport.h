@@ -1,42 +1,64 @@
-#ifndef __BACKPORT_H
-#define __BACKPORT_H
+#ifndef BACKPORT_H_
+#define BACKPORT_H_
 
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+#include "config.hh"
 #include "main.h"
 
 struct PatchCandidate {
-   std::string cve_id;
-   std::string fixing_sha;
-   std::string title;
-   std::vector<std::string> program_files;
-   git_time_t commit_time = 0;
+  std::string cve_id;
+  std::string fixing_sha;
+  std::string title;
+  std::vector<std::string> program_files;
+  git_time_t commit_time = 0;
+  vuln::SeverityTier severity = vuln::SeverityTier::LOW;
+  double cvss_score = 0.0;
 };
 
 struct ApplyReport {
-   size_t applied_count = 0;
-   size_t conflict_count = 0;
-   size_t skipped_count = 0;
-   std::vector<std::string> applied_shas;
-   std::vector<std::string> conflicted_cves;
+  size_t applied_count = 0;
+  size_t conflict_count = 0;
+  size_t skipped_count = 0;
+  std::vector<std::string> applied_shas;
+  std::vector<std::string> conflicted_cves;
+  std::vector<std::string> lint_failed_cves;
+  std::vector<PatchCandidate> applied_candidates;
 };
 
 namespace patcher {
 
-// Resolves commit timestamps from the bare mirror and sorts candidates chronologically
 std::vector<PatchCandidate> prepare_candidates(git_repository* mirror_repo,
                                                std::vector<PatchCandidate> candidates);
 
-// Cherry-picks candidates into `ack_repo_path` (e.g., "common") using `mirror_repo_path`
-// as a local object source, formatting commit messages per ACK rules.
+bool checkout_branch(const std::string& ack_repo_path,
+                     const std::string& target_branch);
+
+std::unordered_set<std::string> index_existing_ack_picks(git_repository* ack_repo,
+                                                         size_t max_commits = 25000);
+
+std::string compute_change_id(const std::string& target_branch,
+                              const std::string& fixing_sha);
+
+std::string format_gerrit_refspec(const std::string& refspec,
+                                  const std::string& maintainer_email = "");
+
 ApplyReport apply_candidates(const std::string& ack_repo_path,
                              const std::string& mirror_repo_path,
                              const std::vector<PatchCandidate>& candidates,
-                             bool dry_run = false);
+                             bool dry_run = false,
+                             const std::string& target_branch = "",
+                             const config::AppConfig* app_cfg = nullptr,
+                             bool auto_picked = false,
+                             bool run_checkpatch = true);
 
-// Pushes `local_refspec` (e.g., "refs/heads/main:refs/heads/autopatch") to `remote_name`
 bool push_branch(const std::string& ack_repo_path,
                  const std::string& remote_name,
-                 const std::string& refspec);
+                 const std::string& refspec,
+                 const std::string& maintainer_email = "");
 
-} // namespace patcher
+}  // namespace patcher
 
-#endif // __BACKPORT_H
+#endif  // BACKPORT_H_
