@@ -52,7 +52,7 @@ bool read_json_object(const std::string& path, json::object* out) {
   return true;
 }
 
-}  // namespace
+}
 
 namespace config {
 
@@ -135,4 +135,4 @@ AppConfig load(const std::string& bot_path, const std::string& maintainer_path) 
   return cfg;
 }
 
-}  // namespace config
+}

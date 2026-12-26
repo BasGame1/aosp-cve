@@ -27,6 +27,6 @@ struct AppConfig {
 AppConfig load(const std::string& bot_path, const std::string& maintainer_path);
 bool validate_key(const std::string& key_path);
 
-}  // namespace config
+}
 
-#endif  // CONFIG_HH_
+#endif
