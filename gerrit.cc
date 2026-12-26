@@ -26,7 +26,7 @@ bool contains_ci(const std::string& haystack, const std::string& needle) {
    return to_lower(haystack).find(to_lower(needle)) != std::string::npos;
 }
 
-} // namespace
+}
 
 namespace gerrit {
 
@@ -127,4 +127,4 @@ bool Client::has_open_cl(const std::string& cve_id,
    return found;
 }
 
-} // namespace gerrit
+}
