@@ -9,8 +9,6 @@ class GkiSurfaceFilter {
 public:
    explicit GkiSurfaceFilter(const std::string& gki_root_dir);
 
-   // True if at least one path in `cve.program_files` is compiled in GKI
-   // or is a header in a reachable subsystem.
    bool is_cve_reachable(const vuln::CveRecord& cve) const;
 
    bool using_compile_commands() const { return has_compile_commands_; }
@@ -30,6 +28,6 @@ private:
    std::unordered_set<std::string> enabled_configs_;
 };
 
-} // namespace gkifilter
+}
 
-#endif // __GKI_FILTER_H
+#endif
