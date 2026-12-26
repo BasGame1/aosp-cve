@@ -1,10 +1,63 @@
 #include "gki.hh"
+#include <cerrno>
 #include <cstdlib>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 
+bool run_exec(const std::vector<std::string>& args, const std::string& chdir_path = "") {
+   if (args.empty()) {
+      return false;
+   }
+   pid_t pid = fork();
+   if (pid < 0) {
+      return false;
+   }
+   if (pid == 0) {
+      if (!chdir_path.empty() && chdir(chdir_path.c_str()) != 0) {
+         _exit(127);
+      }
+      std::vector<char*> argv;
+      argv.reserve(args.size() + 1);
+      for (const auto& a : args) {
+         argv.push_back(const_cast<char*>(a.c_str()));
+      }
+      argv.push_back(nullptr);
+      execvp(argv[0], argv.data());
+      _exit(127);
+   }
+   int status = 0;
+   while (waitpid(pid, &status, 0) < 0) {
+      if (errno != EINTR) {
+         return false;
+      }
+   }
+   return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool has_executable(const std::string& name) {
+   const char* path_env = std::getenv("PATH");
+   if (path_env == nullptr) {
+      return false;
+   }
+   std::istringstream iss(path_env);
+   std::string dir;
+   while (std::getline(iss, dir, ':')) {
+      if (dir.empty()) {
+         continue;
+      }
+      std::filesystem::path candidate = std::filesystem::path(dir) / name;
+      if (access(candidate.c_str(), X_OK) == 0) {
+         return true;
+      }
+   }
+   return false;
+}
+
 bool repo_tool() {
-   if (std::system("command -v repo >/dev/null 2>&1") == 0) {
+   if (has_executable("repo")) {
       return true;
    }
 
@@ -14,9 +67,12 @@ bool repo_tool() {
 
    if (!std::filesystem::exists(repo_bin)) {
       message::info("downloading repo tool");
-      std::string cmd = "curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o \"" +
-                        repo_bin.string() + "\" && chmod 0755 \"" + repo_bin.string() + "\"";
-      if (std::system(cmd.c_str()) != 0) {
+      if (!run_exec({"curl", "-fsSL",
+                     "https://storage.googleapis.com/git-repo-downloads/repo",
+                     "-o", repo_bin.string()}) ||
+          chmod(repo_bin.c_str(), 0755) != 0) {
+         std::error_code ec;
+         std::filesystem::remove(repo_bin, ec);
          message::error("repo download failed");
          return false;
       }
@@ -25,7 +81,7 @@ bool repo_tool() {
    const char* cur_path = std::getenv("PATH");
    std::string new_path = bin_dir.string() + (cur_path ? (":" + std::string(cur_path)) : "");
    setenv("PATH", new_path.c_str(), 1);
-   return std::system("command -v repo >/dev/null 2>&1") == 0;
+   return has_executable("repo");
 }
 
 void alternates(const std::filesystem::path& common_dir, const std::string& mirror_repo) {
@@ -39,7 +95,6 @@ void alternates(const std::filesystem::path& common_dir, const std::string& mirr
    if (!std::filesystem::exists(git_dir)) {
       return;
    }
-   // Follow gitdir pointer file if repo uses .repo/projects/common.git
    if (std::filesystem::is_regular_file(git_dir)) {
       std::ifstream gf(git_dir);
       std::string line;
@@ -84,7 +139,7 @@ std::string trim(const std::string& s) {
    return s.substr(start, end - start + 1);
 }
 
-} // namespace
+}
 
 namespace gki {
 
@@ -109,23 +164,19 @@ bool workspace(const std::string& root_dir,
    utils::mkdir(root_dir);
 
    if (!std::filesystem::exists(root / ".repo")) {
-      std::string init_cmd = "cd \"" + root_dir + "\" && repo init -u \"" +
-                             manifest_url + "\" -b \"" + manifest_branch + "\"";
       message::info("repo init");
-      if (std::system(init_cmd.c_str()) != 0) {
+      if (!run_exec({"repo", "init", "-u", manifest_url, "-b", manifest_branch}, root_dir)) {
          message::error("repo init failed");
          return false;
       }
    }
 
-   // shortcut: alternates written post-sync unless common/.git already exists, because pre-creating an empty common/.git breaks `repo sync`.
    alternates(common_dir, mirror_repo);
 
    unsigned int sync_jobs = jobs > 0 ? jobs : 1u;
-   std::string sync_cmd = "cd \"" + root_dir + "\" && repo sync -c -j" +
-                          std::to_string(sync_jobs) + " --no-tags --no-clone-bundle";
    message::info("repo sync");
-   if (std::system(sync_cmd.c_str()) != 0) {
+   if (!run_exec({"repo", "sync", "-c", "-j" + std::to_string(sync_jobs),
+                  "--no-tags", "--no-clone-bundle"}, root_dir)) {
       message::error("repo sync failed");
       return false;
    }
@@ -174,4 +225,4 @@ std::string detect_version(const std::string& common_dir) {
    return tag;
 }
 
-} // namespace gki
+}
