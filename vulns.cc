@@ -25,7 +25,7 @@ int vuln_progress_cb(const git_indexer_progress* stats, void* payload) {
       ctx->last_print = now;
       unsigned int pct = static_cast<unsigned int>((100ULL * stats->received_objects) / stats->total_objects);
       char buf[192];
-      std::snprintf(buf, sizeof(buf), "[vulns.git] Receiving objects: %u/%u (%u%%)",
+      std::snprintf(buf, sizeof(buf), "vulns %u/%u %u%%",
                     stats->received_objects, stats->total_objects, pct);
       message::info(buf);
    }
@@ -321,13 +321,35 @@ std::vector<CveRecord> load_published_cves(const fs::path& published_dir, int mi
    return results;
 }
 
-std::optional<std::string> resolve_cve_for_base(git_repository* repo,
-                                                const CveRecord& cve,
-                                                const std::string& ack_base_rev,
-                                                const std::string& preferred_branch_ref) {
+bool is_commit_reachable(git_repository* repo, const git_oid& tip_oid, const git_oid& target_oid) {
+   return git_oid_equal(&tip_oid, &target_oid) ||
+          git_graph_descendant_of(repo, &tip_oid, &target_oid) == 1;
+}
+
+bool is_in_linux_stable(git_repository* repo, const git_oid& fix_oid) {
+   static const char* const kStableRefs[] = {
+      "refs/remotes/stable/linux-6.6.y",
+      "refs/remotes/stable/linux-6.12.y"
+   };
+   for (const char* ref : kStableRefs) {
+      git_oid stable_oid;
+      if (resolve_rev_to_commit_oid(repo, ref, &stable_oid) &&
+          is_commit_reachable(repo, stable_oid, fix_oid)) {
+         return true;
+      }
+   }
+   return false;
+}
+
+CveResolution resolve_cve_for_base(git_repository* repo,
+                                   const CveRecord& cve,
+                                   const std::string& ack_base_rev,
+                                   const std::string& preferred_branch_ref,
+                                   git_repository* ack_repo,
+                                   const std::unordered_set<std::string>* ack_picked_shas) {
    git_oid base_oid;
    if (!resolve_rev_to_commit_oid(repo, ack_base_rev, &base_oid)) {
-      return std::nullopt;
+      return {CveStatus::UNAFFECTED, ""};
    }
 
    git_oid branch_tip_oid;
@@ -344,8 +366,7 @@ std::optional<std::string> resolve_cve_for_base(git_repository* repo,
       } else {
          git_oid intro_oid;
          if (git_oid_fromstrp(&intro_oid, range.introducing_sha.c_str()) == 0) {
-            if (git_oid_equal(&base_oid, &intro_oid) ||
-                git_graph_descendant_of(repo, &base_oid, &intro_oid) == 1) {
+            if (is_commit_reachable(repo, base_oid, intro_oid)) {
                any_intro_applies = true;
             }
          }
@@ -355,9 +376,8 @@ std::optional<std::string> resolve_cve_for_base(git_repository* repo,
       if (git_oid_fromstrp(&fix_oid, range.fixing_sha.c_str()) != 0) {
          continue;
       }
-      if (git_oid_equal(&base_oid, &fix_oid) ||
-          git_graph_descendant_of(repo, &base_oid, &fix_oid) == 1) {
-         return std::nullopt;
+      if (is_commit_reachable(repo, base_oid, fix_oid)) {
+         return {CveStatus::ALREADY_MERGED_ACK, range.fixing_sha};
       }
 
       if (has_branch_tip && git_graph_descendant_of(repo, &branch_tip_oid, &fix_oid) == 1) {
@@ -367,16 +387,109 @@ std::optional<std::string> resolve_cve_for_base(git_repository* repo,
    }
 
    if (!any_intro_applies) {
-      return std::nullopt;
+      return {CveStatus::UNAFFECTED, ""};
    }
 
-   if (!branch_matched_fix.empty()) {
-      return branch_matched_fix;
+   std::string chosen_fix = !branch_matched_fix.empty() ? branch_matched_fix : fallback_fix;
+   if (chosen_fix.empty()) {
+      return {CveStatus::UNAFFECTED, ""};
    }
-   if (!fallback_fix.empty()) {
-      return fallback_fix;
+
+   if (ack_picked_shas && chosen_fix.size() >= 12 &&
+       ack_picked_shas->count(chosen_fix.substr(0, 12)) > 0) {
+      return {CveStatus::ALREADY_MERGED_ACK, chosen_fix};
    }
-   return std::nullopt;
+
+   git_oid fix_oid;
+   if (git_oid_fromstrp(&fix_oid, chosen_fix.c_str()) == 0) {
+      if (ack_repo != nullptr) {
+         git_oid ack_head_oid;
+         if (resolve_rev_to_commit_oid(ack_repo, "HEAD", &ack_head_oid) &&
+             is_commit_reachable(ack_repo, ack_head_oid, fix_oid)) {
+            return {CveStatus::ALREADY_MERGED_ACK, chosen_fix};
+         }
+      }
+      if (is_in_linux_stable(repo, fix_oid)) {
+         return {CveStatus::IN_LINUX_STABLE, chosen_fix};
+      }
+   }
+
+   return {CveStatus::ACTIONABLE, chosen_fix};
+}
+
+bool contains_ci(const std::string& hay, const std::string& needle) {
+   std::string hl = hay;
+   std::string nl = needle;
+   std::transform(hl.begin(), hl.end(), hl.begin(),
+                  [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+   std::transform(nl.begin(), nl.end(), nl.begin(),
+                  [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+   return hl.find(nl) != std::string::npos;
+}
+
+bool touches_core_gki(const std::vector<std::string>& files) {
+   static const char* const kCore[] = {
+      "net/", "bpf/", "io_uring/", "mm/", "fs/", "drivers/android/"
+   };
+   for (const auto& f : files) {
+      for (const char* p : kCore) {
+         if (f.rfind(p, 0) == 0) {
+            return true;
+         }
+      }
+   }
+   return false;
+}
+
+const char* severity_name(SeverityTier tier) {
+   switch (tier) {
+      case SeverityTier::CRITICAL: return "CRITICAL";
+      case SeverityTier::HIGH: return "HIGH";
+      case SeverityTier::MEDIUM: return "MEDIUM";
+      case SeverityTier::LOW: return "LOW";
+   }
+   return "LOW";
+}
+
+SeverityTier classify_cve_importance(const CveRecord& cve) {
+   std::string sev = cve.cvss_severity;
+   std::transform(sev.begin(), sev.end(), sev.begin(),
+                  [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+   if (cve.cvss_score >= 9.0 || sev == "CRITICAL") {
+      return SeverityTier::CRITICAL;
+   }
+   std::string text = cve.title + " " + cve.description;
+   bool core = touches_core_gki(cve.program_files);
+   if (cve.cvss_score == 0.0 && core) {
+      static const char* const kCrit[] = {
+         "use-after-free", "slab-out-of-bounds", "out-of-bounds write",
+         "heap-buffer-overflow", "type confusion", "privilege escalation",
+         "double free"
+      };
+      for (const char* k : kCrit) {
+         if (contains_ci(text, k)) {
+            return SeverityTier::CRITICAL;
+         }
+      }
+   }
+   if (cve.cvss_score >= 7.0 || sev == "HIGH") {
+      return SeverityTier::HIGH;
+   }
+   if (core) {
+      static const char* const kHigh[] = {
+         "race condition", "data-race", "null pointer dereference",
+         "null-ptr-deref", "info-leak", "information leak"
+      };
+      for (const char* k : kHigh) {
+         if (contains_ci(text, k)) {
+            return SeverityTier::HIGH;
+         }
+      }
+   }
+   if (cve.cvss_score >= 4.0) {
+      return SeverityTier::MEDIUM;
+   }
+   return SeverityTier::LOW;
 }
 
 } // namespace vuln

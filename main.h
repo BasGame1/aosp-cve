@@ -78,14 +78,39 @@ namespace vuln {
       std::vector<GitFixRange> git_ranges;
    };
 
+   enum class CveStatus {
+      UNAFFECTED,
+      ALREADY_MERGED_ACK,
+      IN_LINUX_STABLE,
+      PENDING_ON_GERRIT,
+      ACTIONABLE
+   };
+
+   enum class SeverityTier {
+      CRITICAL,
+      HIGH,
+      MEDIUM,
+      LOW
+   };
+
+   struct CveResolution {
+      CveStatus status = CveStatus::UNAFFECTED;
+      std::string fixing_sha;
+   };
+
+   SeverityTier classify_cve_importance(const CveRecord& cve);
+   const char* severity_name(SeverityTier tier);
+
    void sync_repo();
    std::optional<CveRecord> parse_cve_file(const std::filesystem::path& json_path);
    std::vector<CveRecord> load_published_cves(const std::filesystem::path& published_dir, int min_year = 2024);
 
-   std::optional<std::string> resolve_cve_for_base(git_repository* repo,
-                                                   const CveRecord& cve,
-                                                   const std::string& ack_base_rev,
-                                                   const std::string& preferred_branch_ref = "");
+   CveResolution resolve_cve_for_base(git_repository* repo,
+                                      const CveRecord& cve,
+                                      const std::string& ack_base_rev,
+                                      const std::string& preferred_branch_ref = "",
+                                      git_repository* ack_repo = nullptr,
+                                      const std::unordered_set<std::string>* ack_picked_shas = nullptr);
 } // namespace vuln
 
 #endif // __MAIN_H
