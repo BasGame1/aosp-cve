@@ -42,7 +42,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Fetch release binary
+        id: release_bin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release download --repo "${GITHUB_REPOSITORY}" --pattern "cvechecker" --dir . --clobber; then
+            chmod 0755 ./cvechecker
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install runtime dependencies
+        if: steps.release_bin.outputs.found == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgit2-1.7 libcurl4 libssl3 python3 || sudo apt-get install -y libgit2-dev libcurl4 openssl python3
+
+      - name: Install build dependencies
+        if: steps.release_bin.outputs.found != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgit2-dev libboost-json-dev libcurl4-openssl-dev libssl-dev golang-go python3
@@ -70,6 +89,7 @@ jobs:
           restore-keys: bazel-
 
       - name: Build cvechecker
+        if: steps.release_bin.outputs.found != 'true'
         run: |
           go build -buildmode=c-archive -o libparser.a parser.go
           g++ -std=c++20 -O2 -Wall -Wextra backport.cc clone.cc config.cc error.cc gerrit.cc gki.cc gki_filter.cc main.cc utils.cc verify.cc vulns.cc libparser.a -o cvechecker -lcurl -lcrypto $(pkg-config --cflags --libs libgit2) -lpthread
