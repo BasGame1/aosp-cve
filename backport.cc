@@ -3,13 +3,18 @@
 #include <openssl/sha.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <unordered_set>
 #include <vector>
 
@@ -135,45 +140,106 @@ void reset_to_prev_head(git_repository* repo) {
   git_repository_state_cleanup(repo);
 }
 
-std::string run_sign_cmd(const std::string& cmd, const std::string& tmp_in,
-                         const std::string& sig_file) {
-  if (std::system(cmd.c_str()) != 0) {
-    std::error_code ec;
-    fs::remove(tmp_in, ec);
-    fs::remove(sig_file, ec);
-    return "";
+bool run_exec_quiet(const std::vector<std::string>& args) {
+  if (args.empty()) {
+    return false;
   }
-  std::ifstream in(sig_file);
-  std::ostringstream ss;
-  ss << in.rdbuf();
-  std::error_code ec;
-  fs::remove(tmp_in, ec);
-  fs::remove(sig_file, ec);
-  return ss.str();
+  pid_t pid = fork();
+  if (pid < 0) {
+    return false;
+  }
+  if (pid == 0) {
+    int devnull = open("/dev/null", O_WRONLY);
+    if (devnull >= 0) {
+      dup2(devnull, STDOUT_FILENO);
+      dup2(devnull, STDERR_FILENO);
+      if (devnull > STDERR_FILENO) {
+        close(devnull);
+      }
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const auto& a : args) {
+      argv.push_back(const_cast<char*>(a.c_str()));
+    }
+    argv.push_back(nullptr);
+    execvp(argv[0], argv.data());
+    _exit(127);
+  }
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      return false;
+    }
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+bool write_all(int fd, const char* ptr, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, ptr + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return false;
+    }
+    off += static_cast<size_t>(n);
+  }
+  return true;
 }
 
 std::string sign_commit_buffer(const char* ptr, size_t len, const config::BotConfig& bot) {
   if (!config::validate_key(bot.signing_key_path)) {
     return "";
   }
-  std::string tmp_in = (fs::temp_directory_path() / "cvechecker_commit_buf").string();
-  {
-    std::ofstream out(tmp_in, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return "";
-    }
-    out.write(ptr, static_cast<std::streamsize>(len));
+  std::string tmpl = (fs::temp_directory_path() / "cvechecker_sign_XXXXXX").string();
+  std::vector<char> tmpl_buf(tmpl.begin(), tmpl.end());
+  tmpl_buf.push_back('\0');
+  char* created = mkdtemp(tmpl_buf.data());
+  if (created == nullptr) {
+    return "";
   }
+  fs::path tmp_dir(created);
+  fs::path tmp_in = tmp_dir / "commit_buf";
+  int fd = open(tmp_in.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) {
+    std::error_code ec;
+    fs::remove_all(tmp_dir, ec);
+    return "";
+  }
+  bool wrote = write_all(fd, ptr, len);
+  if (close(fd) != 0 || !wrote) {
+    std::error_code ec;
+    fs::remove_all(tmp_dir, ec);
+    return "";
+  }
+
+  fs::path sig_file;
+  bool ok = false;
   if (bot.signing_format == "gpg") {
-    std::string sig_file = tmp_in + ".asc";
-    std::string cmd = "gpg --batch --yes -bsau \"" + bot.signing_key_path +
-                      "\" -o \"" + sig_file + "\" \"" + tmp_in + "\" 2>/dev/null";
-    return run_sign_cmd(cmd, tmp_in, sig_file);
+    sig_file = tmp_dir / "commit_buf.asc";
+    ok = run_exec_quiet({"gpg", "--batch", "--yes", "-bsau", bot.signing_key_path,
+                         "-o", sig_file.string(), tmp_in.string()});
+  } else {
+    sig_file = tmp_dir / "commit_buf.sig";
+    ok = run_exec_quiet({"ssh-keygen", "-Y", "sign", "-f", bot.signing_key_path,
+                         "-n", "git", tmp_in.string()});
   }
-  std::string sig_file = tmp_in + ".sig";
-  std::string cmd = "ssh-keygen -Y sign -f \"" + bot.signing_key_path +
-                    "\" -n git \"" + tmp_in + "\" >/dev/null 2>&1";
-  return run_sign_cmd(cmd, tmp_in, sig_file);
+
+  std::string sig;
+  if (ok) {
+    std::ifstream in(sig_file);
+    if (in) {
+      std::ostringstream ss;
+      ss << in.rdbuf();
+      sig = ss.str();
+    }
+  }
+  std::error_code ec;
+  fs::remove_all(tmp_dir, ec);
+  return sig;
 }
 
 std::string build_commit_message(git_repository* mirror_repo,
@@ -225,7 +291,7 @@ int cred_acquire_cb(git_credential** out,
   return GIT_PASSTHROUGH;
 }
 
-}  // namespace
+}
 
 namespace patcher {
 
@@ -602,4 +668,4 @@ bool push_branch(const std::string& ack_repo_path,
   return err == 0;
 }
 
-}  // namespace patcher
+}
