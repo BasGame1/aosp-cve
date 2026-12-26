@@ -13,7 +13,7 @@ void mkdir(const std::string& path) {
   }
 #else
   std::error_code ec;
-  if (!std::filesystem::exists(path)) {
+  if (!std::filesystem::exists(path, ec)) {
     if (!std::filesystem::create_directories(path, ec)) {
       message::error(("mkdir failed " + path).c_str());
     }
@@ -45,4 +45,4 @@ void help() {
   std::cout << "  -h, --help                   Help\n";
 }
 
-}  // namespace utils
+}
