@@ -1,33 +1,112 @@
 #include "verify.h"
 
-#include <cstdio>
-#include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
 
 namespace {
 
 namespace fs = std::filesystem;
 
-std::string run_capture(const std::string& cmd, int* exit_code) {
+std::string run_capture(const std::vector<const char*>& args,
+                        const std::string& chdir_path,
+                        int* exit_code) {
   std::string out;
-  FILE* pipe = popen(cmd.c_str(), "r");
-  if (pipe == nullptr) {
+  if (args.empty()) {
     if (exit_code != nullptr) {
       *exit_code = -1;
     }
     return out;
   }
-  char buf[512];
-  while (fgets(buf, sizeof(buf), pipe) != nullptr) {
-    out += buf;
+  int fds[2];
+  if (pipe(fds) != 0) {
+    if (exit_code != nullptr) {
+      *exit_code = -1;
+    }
+    return out;
   }
-  int status = pclose(pipe);
+  pid_t pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    if (exit_code != nullptr) {
+      *exit_code = -1;
+    }
+    return out;
+  }
+  if (pid == 0) {
+    close(fds[0]);
+    dup2(fds[1], STDOUT_FILENO);
+    dup2(fds[1], STDERR_FILENO);
+    close(fds[1]);
+    if (!chdir_path.empty() && chdir(chdir_path.c_str()) != 0) {
+      _exit(127);
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const char* a : args) {
+      argv.push_back(const_cast<char*>(a));
+    }
+    argv.push_back(nullptr);
+    execvp(argv[0], argv.data());
+    _exit(127);
+  }
+  close(fds[1]);
+  char buf[512];
+  ssize_t n = 0;
+  while ((n = read(fds[0], buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR)) {
+    if (n > 0) {
+      out.append(buf, static_cast<size_t>(n));
+    }
+  }
+  close(fds[0]);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      if (exit_code != nullptr) {
+        *exit_code = -1;
+      }
+      return out;
+    }
+  }
   if (exit_code != nullptr) {
-    *exit_code = status;
+    *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   }
   return out;
+}
+
+bool run_exec(const std::vector<const char*>& args, const std::string& chdir_path) {
+  if (args.empty()) {
+    return false;
+  }
+  pid_t pid = fork();
+  if (pid < 0) {
+    return false;
+  }
+  if (pid == 0) {
+    if (!chdir_path.empty() && chdir(chdir_path.c_str()) != 0) {
+      _exit(127);
+    }
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const char* a : args) {
+      argv.push_back(const_cast<char*>(a));
+    }
+    argv.push_back(nullptr);
+    execvp(argv[0], argv.data());
+    _exit(127);
+  }
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      return false;
+    }
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 bool abi_line_matches(const std::string& line) {
@@ -76,7 +155,7 @@ void scan_abi_reports(const std::string& gki_root_dir) {
   }
 }
 
-}  // namespace
+}
 
 namespace verify {
 
@@ -86,10 +165,10 @@ bool run_checkpatch_gki(const std::string& ack_common_path, std::string* output)
     message::error("checkpatch missing");
     return false;
   }
-  std::string cmd = "cd \"" + ack_common_path +
-                    "\" && ./scripts/checkpatch.pl --strict --gki --git HEAD~1..HEAD 2>&1";
   int rc = 0;
-  std::string out = run_capture(cmd, &rc);
+  std::string out = run_capture(
+      {"./scripts/checkpatch.pl", "--strict", "--gki", "--git", "HEAD~1..HEAD"},
+      ack_common_path, &rc);
   if (output != nullptr) {
     *output = out;
   }
@@ -107,11 +186,9 @@ bool run_kleaf_abi_and_build(const std::string& gki_root_dir, const std::string&
     return false;
   }
 
-  std::string cmd = "cd \"" + gki_root_dir + "\" && ./tools/bazel run " + bazel_target;
   message::info(("kleaf " + bazel_target).c_str());
 
-  int ret = std::system(cmd.c_str());
-  if (ret != 0) {
+  if (!run_exec({"./tools/bazel", "run", bazel_target.c_str()}, gki_root_dir)) {
     message::error("kleaf failed");
     scan_abi_reports(gki_root_dir);
     return false;
@@ -121,4 +198,4 @@ bool run_kleaf_abi_and_build(const std::string& gki_root_dir, const std::string&
   return true;
 }
 
-}  // namespace verify
+}
