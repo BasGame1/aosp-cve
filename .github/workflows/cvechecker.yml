@@ -1,0 +1,136 @@
+name: cvechecker
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Target ACK branch
+        default: android16-6.12
+        required: false
+        type: string
+      push_mode:
+        description: Push policy flag
+        default: --auto-push-critical
+        required: false
+        type: string
+      dry_run:
+        description: Dry run mode
+        default: 'true'
+        required: false
+        type: string
+      run_kleaf_abi:
+        description: Run full Kleaf ABI verification
+        default: 'false'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Reclaim disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgit2-dev libboost-json-dev libcurl4-openssl-dev libssl-dev golang-go python3
+
+      - name: Cache vulns
+        uses: actions/cache@v4
+        with:
+          path: vuln
+          key: vulns-${{ github.run_id }}
+          restore-keys: vulns-
+
+      - name: Cache kernel mirror
+        uses: actions/cache@v4
+        with:
+          path: repo/kernel.git
+          key: kernel-mirror-${{ inputs.target_branch || 'android16-6.12' }}
+          restore-keys: kernel-mirror-
+
+      - name: Cache bazel
+        if: inputs.run_kleaf_abi == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel
+          key: bazel-${{ inputs.target_branch || 'android16-6.12' }}
+          restore-keys: bazel-
+
+      - name: Build cvechecker
+        run: |
+          go build -buildmode=c-archive -o libparser.a parser.go
+          g++ -std=c++20 -O2 -Wall -Wextra backport.cc clone.cc config.cc error.cc gerrit.cc gki.cc gki_filter.cc main.cc utils.cc verify.cc vulns.cc libparser.a -o cvechecker -lcurl -lcrypto $(pkg-config --cflags --libs libgit2) -lpthread
+
+      - name: Decode credentials
+        env:
+          CVECHECKER_BOT_JSON_B64: ${{ secrets.CVECHECKER_BOT_JSON_B64 }}
+          CVECHECKER_MAINTAINER_JSON_B64: ${{ secrets.CVECHECKER_MAINTAINER_JSON_B64 }}
+          CVECHECKER_SIGNING_KEY_B64: ${{ secrets.CVECHECKER_SIGNING_KEY_B64 }}
+          GERRIT_GITCOOKIES_B64: ${{ secrets.GERRIT_GITCOOKIES_B64 }}
+        run: |
+          if [ -n "$CVECHECKER_BOT_JSON_B64" ]; then
+            echo "$CVECHECKER_BOT_JSON_B64" | base64 -d > "${RUNNER_TEMP}/bot.json"
+            chmod 600 "${RUNNER_TEMP}/bot.json"
+          fi
+          if [ -n "$CVECHECKER_MAINTAINER_JSON_B64" ]; then
+            echo "$CVECHECKER_MAINTAINER_JSON_B64" | base64 -d > "${RUNNER_TEMP}/maintainer.json"
+            chmod 600 "${RUNNER_TEMP}/maintainer.json"
+          fi
+          if [ -n "$CVECHECKER_SIGNING_KEY_B64" ]; then
+            echo "$CVECHECKER_SIGNING_KEY_B64" | base64 -d > "${RUNNER_TEMP}/bot_signing_key"
+            chmod 600 "${RUNNER_TEMP}/bot_signing_key"
+          fi
+          if [ -n "$GERRIT_GITCOOKIES_B64" ]; then
+            echo "$GERRIT_GITCOOKIES_B64" | base64 -d > "${RUNNER_TEMP}/gitcookies"
+            chmod 600 "${RUNNER_TEMP}/gitcookies"
+          fi
+
+      - name: Run triage
+        run: |
+          BRANCH="${{ inputs.target_branch || 'android16-6.12' }}"
+          MODE="${{ inputs.push_mode || '--auto-push-critical' }}"
+          EXTRA=""
+          if [ "${{ inputs.dry_run || 'true' }}" = "true" ]; then
+            EXTRA="$EXTRA --dry-run"
+          fi
+          if [ "${{ inputs.run_kleaf_abi || 'false' }}" = "true" ]; then
+            ./cvechecker --init-gki "common-${BRANCH}" --branch cvechecker-auto \
+              --bot-config "${RUNNER_TEMP}/bot.json" \
+              --maintainer-config "${RUNNER_TEMP}/maintainer.json" \
+              --non-interactive "$MODE" $EXTRA
+          else
+            mkdir -p gki-workspace
+            if [ ! -d gki-workspace/common/.git ]; then
+              git clone --branch "$BRANCH" --depth=5000 https://android.googlesource.com/kernel/common gki-workspace/common
+            fi
+            if [ -d repo/kernel.git/objects ]; then
+              mkdir -p gki-workspace/common/.git/objects/info
+              realpath repo/kernel.git/objects > gki-workspace/common/.git/objects/info/alternates
+            fi
+            ./cvechecker -k gki-workspace --branch cvechecker-auto \
+              --bot-config "${RUNNER_TEMP}/bot.json" \
+              --maintainer-config "${RUNNER_TEMP}/maintainer.json" \
+              --non-interactive --skip-verify "$MODE" $EXTRA
+          fi
+
+      - name: Shred secrets
+        if: always()
+        run: |
+          for f in bot.json maintainer.json bot_signing_key gitcookies; do
+            if [ -f "${RUNNER_TEMP}/${f}" ]; then
+              shred -u "${RUNNER_TEMP}/${f}" || rm -f "${RUNNER_TEMP}/${f}"
+            fi
+          done
