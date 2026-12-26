@@ -21,7 +21,7 @@ ifeq ($(strip $(CFILES)),)
 endif
 build: check
 	go build -buildmode=c-archive -o $(GO_LIB) $(GOFILES)
-	g++ -std=c++20 -O2 -Wall -Wextra $(CFILES) $(GO_LIB) -o $(OUT) $$(pkg-config --cflags --libs libgit2) -lpthread
+	g++ -std=c++20 -O2 -Wall -Wextra $(CFILES) $(GO_LIB) -o $(OUT) -lcurl -lcrypto $$(pkg-config --cflags --libs libgit2) -lpthread
 clean:
 	rm -rf $(OUT) $(GO_LIB) *.a *.o
 	
